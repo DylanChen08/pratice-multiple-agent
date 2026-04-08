@@ -2,6 +2,42 @@ const { chat } = require("../core/llm-client");
 const { WRITE_FILE_SYSTEM_PROMPT } = require("../prompts");
 const { safeWriteFile } = require("../utils/file-sandbox");
 
+function stripCodeFences(text) {
+  if (typeof text !== "string") {
+    return "";
+  }
+  // 去掉 ```json ... ``` / ``` ... ``` 包裹
+  return text
+    .replace(/^\s*```(?:json)?\s*/i, "")
+    .replace(/\s*```\s*$/i, "")
+    .trim();
+}
+
+function extractFirstJsonObject(text) {
+  const s = stripCodeFences(text);
+  // 先快速路径：整体就是 JSON
+  try {
+    const parsed = JSON.parse(s);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  } catch (e) {
+    // ignore
+  }
+
+  // 从文本中提取第一个 {...} 区间
+  const start = s.indexOf("{");
+  const end = s.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    const slice = s.slice(start, end + 1);
+    const parsed = JSON.parse(slice);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed;
+    }
+  }
+  throw new Error("输出不是合法 JSON 对象");
+}
+
 function looksLikeMarkdownTestDoc(task, filePath) {
   const fp = (filePath || "").toLowerCase();
   const t = (task || "").toLowerCase();
@@ -84,9 +120,9 @@ class WriteFileAgent {
       });
 
       try {
-        parsed = JSON.parse(lastRaw);
+        parsed = extractFirstJsonObject(lastRaw);
       } catch (e) {
-        lastError = "输出不是合法 JSON";
+        lastError = "输出不是合法 JSON（可能被 ```json 包裹或混入解释文本）";
         continue;
       }
 
